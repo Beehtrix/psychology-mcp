@@ -29,7 +29,7 @@ class EuropePMCClient(LiteratureClient):
         identifier = pmcid or pmid
         if not identifier:
             return EuropePMCContent(None, None, None)
-        query = f"PMCID:{pmcid}" if pmcid else f"EXT_ID:{pmid}"
+        query = f"PMCID:{pmcid}" if pmcid else f"EXT_ID:{pmid} AND SRC:MED"
         payload = await self.get_json(
             "/search",
             params={
@@ -43,6 +43,12 @@ class EuropePMCClient(LiteratureClient):
         if not results:
             return EuropePMCContent(None, None, None)
         result = results[0]
+        if not isinstance(result, dict):
+            return EuropePMCContent(None, None, None)
+        if pmid and str(result.get("pmid") or "") != str(pmid):
+            return EuropePMCContent(None, None, None)
+        if pmcid and str(result.get("pmcid") or "") != str(pmcid):
+            return EuropePMCContent(None, None, None)
         abstract = normalise_markup(result.get("abstractText"))
         resolved_pmcid = str(result.get("pmcid") or pmcid or "")
         open_value = result.get("isOpenAccess")

@@ -123,3 +123,7 @@ discarded before the merger.
 - Europe PMC PMCID queries use `PMCID:PMC…`, and live OA XML is covered by
   `10.1371/journal.pone.0000308` / `PMC1817752`.
 - Markup normalization preserves spacing between inline/block text nodes.
+- Markup normalization decodes entities exactly once so escaped comparison text is not
+  reinterpreted as HTML/JATS.
+- Optional Europe PMC metadata/JSON failures are nonfatal and never replace a valid
+  OpenAlex location with an unlicensed location.

@@ -15,6 +15,7 @@ ADR-004 lifecycle: module-level singletons. `@mcp.on_event` is FORBIDDEN.
 
 import asyncio
 import datetime
+import json
 import os
 import re
 from typing import Any
@@ -323,7 +324,14 @@ async def search_works(
         try:
             s2_works, _s2_total = await semanticscholar.search_works(query, limit=limit)
             merged = _fold_in_semanticscholar(merged, s2_works, limit)
-        except (httpx.HTTPStatusError, httpx.TransportError):
+        except (
+            httpx.HTTPStatusError,
+            httpx.TransportError,
+            json.JSONDecodeError,
+            AttributeError,
+            TypeError,
+            ValueError,
+        ):
             pass
 
     merged = merged[:limit]
@@ -392,12 +400,24 @@ def _normalise_retrievable_license(value: str | None) -> str | None:
     normalized = re.sub(r"[\s_]+", "-", value.strip().lower().rstrip("/"))
     if "publicdomain/zero" in normalized:
         return "cc0"
-    if "licenses/by-sa/" in normalized:
-        return "cc-by-sa"
-    if "licenses/by/" in normalized:
-        return "cc-by"
-    if normalized in {"cc0", "cc-by", "cc-by-sa"}:
-        return normalized
+    for prefix in (
+        "https://creativecommons.org/licenses/",
+        "http://creativecommons.org/licenses/",
+    ):
+        if normalized.startswith(prefix):
+            normalized = normalized.removeprefix(prefix).lstrip("/")
+            break
+    normalized = re.sub(r"/\d+(?:\.\d+)?$", "", normalized)
+    normalized = re.sub(r"-(?:\d+(?:\.\d+)?)$", "", normalized)
+    aliases = {
+        "cc0": "cc0",
+        "by": "cc-by",
+        "by-sa": "cc-by-sa",
+        "cc-by": "cc-by",
+        "cc-by-sa": "cc-by-sa",
+    }
+    if normalized in aliases:
+        return aliases[normalized]
     return None
 
 
@@ -439,12 +459,23 @@ async def _enrich_content(work: Work) -> Work:
             if not abstract and result.abstract:
                 abstract = result.abstract
                 abstract_source = ContentSource.EUROPE_PMC
-            if not has_retrievable_xml and result.full_text_url:
+            if (
+                not has_retrievable_xml
+                and result.full_text_url
+                and _normalise_retrievable_license(result.license) in _RETRIEVABLE_LICENSES
+            ):
                 full_text_url = result.full_text_url
                 full_text_format = FullTextFormat.XML
                 full_text_license = result.license
                 full_text_source = ContentSource.EUROPE_PMC
-        except (httpx.HTTPStatusError, httpx.TransportError):
+        except (
+            httpx.HTTPStatusError,
+            httpx.TransportError,
+            json.JSONDecodeError,
+            AttributeError,
+            TypeError,
+            ValueError,
+        ):
             pass
 
     return work.model_copy(
@@ -541,9 +572,10 @@ async def get_work_content(doi: str, format: str = "text") -> WorkContent | Erro
             except (httpx.HTTPStatusError, httpx.TransportError, ValueError):
                 fallback = None
         if fallback is None:
+            detail = f"{type(exc).__name__}: {exc}"
             return ErrorEnvelope.content_unavailable(
                 resolved,
-                f"The OA location could not be retrieved ({type(exc).__name__}).",
+                f"The OA location could not be retrieved ({detail}).",
                 source=work_result.full_text_source.value,
                 source_url=work_result.full_text_url,
                 license=work_result.full_text_license,

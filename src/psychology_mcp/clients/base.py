@@ -277,6 +277,7 @@ class LiteratureClient:
         client = await self._get_client()
         last_exc: Exception | None = None
         for attempt in range(self._max_attempts):
+            retry_delay: float | None = None
             try:
                 async with self._gate:
                     async with client.stream(
@@ -289,22 +290,24 @@ class LiteratureClient:
                             and attempt < self._max_attempts - 1
                         ):
                             retry_after = parse_retry_after(response.headers.get("retry-after", ""))
-                            await asyncio.sleep(self._backoff_delay(attempt, retry_after))
-                            continue
-                        response.raise_for_status()
-                        chunks: list[bytes] = []
-                        size = 0
-                        async for chunk in response.aiter_bytes():
-                            size += len(chunk)
-                            if size > max_bytes:
-                                raise httpx.StreamError(f"response exceeded {max_bytes} bytes")
-                            chunks.append(chunk)
-                        return b"".join(chunks).decode(response.encoding or "utf-8")
+                            retry_delay = self._backoff_delay(attempt, retry_after)
+                        else:
+                            response.raise_for_status()
+                            chunks: list[bytes] = []
+                            size = 0
+                            async for chunk in response.aiter_bytes():
+                                size += len(chunk)
+                                if size > max_bytes:
+                                    raise ValueError(f"response exceeded {max_bytes} bytes")
+                                chunks.append(chunk)
+                            return b"".join(chunks).decode(response.encoding or "utf-8")
             except httpx.TransportError as exc:
                 last_exc = exc
                 if attempt == self._max_attempts - 1:
                     raise
-                await asyncio.sleep(self._backoff_delay(attempt, None))
+                retry_delay = self._backoff_delay(attempt, None)
+            if retry_delay is not None:
+                await asyncio.sleep(retry_delay)
         if last_exc is not None:  # pragma: no cover - defensive
             raise last_exc
         raise RuntimeError("unreachable: text retry loop exited without result")

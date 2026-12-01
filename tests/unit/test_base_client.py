@@ -250,8 +250,31 @@ class TestRetryBehaviour:
             return httpx.Response(200, content=b"x" * 12)
 
         client = _Client(handler, min_interval=0.0)
-        with pytest.raises(httpx.StreamError, match="exceeded 10 bytes"):
+        with pytest.raises(ValueError, match="exceeded 10 bytes"):
             await client.get_text("/article.xml", max_bytes=10)
+        await client.close()
+
+    async def test_get_text_releases_gate_before_retry_sleep(self, monkeypatch):
+        calls = {"n": 0}
+        gate_states = []
+
+        def handler(request):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return httpx.Response(429, headers={"retry-after": "1"})
+            return httpx.Response(200, text="<article>ok</article>")
+
+        client = _Client(handler, min_interval=0.0)
+        real_sleep = asyncio.sleep
+
+        async def fake_sleep(delay, *args, **kwargs):
+            gate_states.append(client.gate._in_flight)
+            await real_sleep(0)
+
+        monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+        assert await client.get_text("/article.xml") == "<article>ok</article>"
+        assert gate_states == [0]
         await client.close()
 
     async def test_retry_after_seconds_takes_precedence_over_jitter(self, captured_sleeps):

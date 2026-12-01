@@ -77,7 +77,11 @@ def test_crossref_boilerplate_abstract_is_not_claim_bearing_content(abstract):
     [
         ("cc by", "cc-by"),
         ("CC BY-SA", "cc-by-sa"),
+        ("CC BY 4.0", "cc-by"),
         ("cc0", "cc0"),
+        ("https://creativecommons.org/licenses/by", "cc-by"),
+        ("https://creativecommons.org/licenses/by/", "cc-by"),
+        ("https://creativecommons.org/licenses/by-sa/4.0", "cc-by-sa"),
         ("cc by-nc-nd", None),
         ("public-domain", None),
     ],
@@ -86,6 +90,22 @@ def test_retrievable_license_normalization(raw, expected):
     from psychology_mcp.servers.literature import _normalise_retrievable_license
 
     assert _normalise_retrievable_license(raw) == expected
+
+
+def test_markup_preserves_escaped_angle_bracket_text():
+    assert (
+        _field(
+            cr.to_work(
+                {
+                    "DOI": "10.1/angle",
+                    "type": "journal-article",
+                    "abstract": "<jats:p>IQ &lt;median score&gt; was 75.</jats:p>",
+                }
+            ),
+            "abstract",
+        )
+        == "IQ <median score> was 75."
+    )
 
 
 def test_openalex_inverted_abstract_and_full_text_url_are_returned():

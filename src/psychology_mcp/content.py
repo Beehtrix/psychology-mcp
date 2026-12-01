@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import html
 import re
 from html.parser import HTMLParser
 from typing import Any
@@ -36,7 +35,7 @@ def normalise_markup(value: Any) -> str | None:
         return None
     parser = _PlainTextParser()
     try:
-        parser.feed(html.unescape(value))
+        parser.feed(value)
         parser.close()
     except (TypeError, ValueError):
         return None

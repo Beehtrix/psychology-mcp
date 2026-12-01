@@ -143,17 +143,17 @@ src/psychology_mcp/
 │   ├── envelopes.py         PROTOCOL — Pagination/Error, verbatim from biosciences-mcp
 │   ├── cross_references.py  PROTOCOL — Literature Key Registry, 9 keys
 │   └── work.py              DOMAIN   — Work, VenueClass, ClassificationBasis
-├── clients/base.py          FROZEN   — async httpx + pooling + polite-pool User-Agent
+├── clients/base.py          SHARED   — async transport, bounded streaming, retries
 └── servers/gateway.py       the fastmcp.json entrypoint (`mcp` singleton)
 ```
 
 - **Protocol types must never import a domain type.** `work.py` imports
   `cross_references.py`; the reverse is a violation. This is what keeps the envelope
   reusable across the platform rather than forked per domain.
-- **`clients/base.py` is frozen** so parallel per-connector work never shares a write
-  (ADR-006). A connector subclasses `LiteratureClient` and brings **its own rate
-  discipline** — measured limits differ by two orders of magnitude, so there is
-  deliberately no shared default.
+- **`clients/base.py` is shared transport infrastructure.** Cross-connector behavior
+  belongs here only when it must be consistent, and changes require focused tests.
+  Connector-specific policy still lives in one connector module (ADR-006 single-writer
+  ownership), including the connector's measured rate discipline.
 - **`gateway.py` is a module-level singleton.** `@mcp.on_event` is forbidden (ADR-004).
   `fastmcp.json` points at `servers/gateway.py:mcp`; a new connector is *mounted* there,
   and the gateway's `instructions=` string is agent-facing contract text — the

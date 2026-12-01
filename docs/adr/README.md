@@ -21,13 +21,13 @@ ADR unless and until the platform accepts one.
 | **001 §5** Tool/Resource bifurcation | Tools return bounded JSON; Resources return raw text via custom URI schemes | `get_work_content(doi, format="text")` is the audited, bounded primary full-text surface; a resource alias is optional rather than required |
 | **001 §6** Triangulation | Verify high-stakes assertions across `cross_references` | Two connectors agreeing on a DOI is a triangulation success. Single-source provenance is a recorded weakness, carried in `Work.discovery_route` |
 | **001 §7** Token budgeting | Batch tools **must** accept `slim=True`; page size 50 | **Adapted.** ADR-001's triple is `id`/`name`/`score`; literature uses **`doi`/`title`/`venue_class`** so an agent can triage relevance *and admissibility* together — a score cannot distinguish an article from a blog post |
-| **001 §8** Canonical envelopes | Exact pagination and error shapes | **Adopted verbatim** in `models/envelopes.py`. One documented caveat: `total_count` is a within-connector signal — the discovery pass measured three orders of magnitude between connectors, so it must never be compared or summed across them |
+| **001 §8** Canonical envelopes | Exact pagination and error shapes | **Adopted with a documented literature extension** in `models/envelopes.py`. `pagination` retains the canonical shape; `ErrorDetail` omits absent optional keys and adds `source`, `source_url`, and `license` for `CONTENT_UNAVAILABLE`. `total_count` remains a within-connector signal |
 | **001 §9** Shared vs domain types | Protocol types must not import domain types | `CrossReferences` and the envelopes are protocol; `Work`, `VenueClass`, `ClassificationBasis` are domain |
 | **002** Platform skills | `scaffold-fastmcp` over manual coding | Per-connector servers use the platform skill |
 | **003** SpecKit SDLC | `/speckit.specify` → `/plan` → `/tasks` → `/implement` | One cycle per connector, in the Layer-1 build order: Crossref + OpenAlex, then Europe PMC |
 | **004** Lifecycle | Module-level singleton; `@mcp.on_event` **FORBIDDEN** | `servers/gateway.py` |
 | **005** Git worktrees | Worktrees for parallelising 3+ servers | Applies once more than two connectors are built concurrently. Phase 0 first: the registry must name all connectors up front so no two agents share a write |
-| **006** Single-writer package | Split into a `clients/` package | `clients/base.py` is FROZEN; one module per connector |
+| **006** Single-writer package | Split into a `clients/` package | One module owns each connector's policy. `clients/base.py` is reviewed shared transport infrastructure, with cross-connector changes requiring focused tests |
 | **007** Gateway rate resilience — [`proposed/adr-007-v0.1.md`](https://github.com/open-biosciences/biosciences-mcp/blob/main/docs/adr/proposed/adr-007-v0.1.md), status Proposed (AGE-690) | Full-jitter backoff on platform constants; headerless-throttle handling; absence-of-signal rate posture | **Adopted, with one measured divergence.** Drafted from Principle VIII on 2026-09-02; see adaptation 5 below |
 
 ## Adaptations that are NOT in any ADR

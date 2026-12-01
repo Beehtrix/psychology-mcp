@@ -185,6 +185,39 @@ async def test_content_tool_refuses_unpermitted_licenses(license_value):
     assert payload["error"]["source_url"]
 
 
+async def test_content_tool_reports_oversized_stream_as_unavailable(monkeypatch):
+    doi = _load("crossref-C1.json")["message"]["items"][0]["DOI"]
+    crossref_item = _load("crossref-C1.json")["message"]["items"][0]
+    openalex_record = {
+        "id": "https://openalex.org/W1",
+        "ids": {
+            "openalex": "https://openalex.org/W1",
+            "doi": f"https://doi.org/{doi}",
+        },
+        "doi": f"https://doi.org/{doi}",
+        "type": "article",
+        "is_retracted": False,
+        "primary_location": {"source": {"type": "journal"}},
+        "open_access": {"is_oa": True, "oa_status": "gold"},
+        "best_oa_location": {"is_oa": True, "license": "cc-by"},
+        "content_urls": {"grobid_xml": "https://content.openalex.org/works/W1.grobid-xml"},
+    }
+    _wire({"message": crossref_item}, openalex_record)
+    assert literature._openalex is not None
+    literature._openalex._api_key = "oa-test"
+
+    async def oversized(_url):
+        raise ValueError("response exceeded 2000000 bytes")
+
+    monkeypatch.setattr(literature._openalex, "get_content_text", oversized)
+
+    payload = await _call("get_work_content", {"doi": doi, "format": "text"})
+
+    assert payload["error"]["code"] == "CONTENT_UNAVAILABLE"
+    assert payload["error"]["source"] == "openalex"
+    assert "exceeded" in payload["error"]["message"]
+
+
 async def test_content_tool_reports_truncation_without_overflowing():
     doi = _load("crossref-C1.json")["message"]["items"][0]["DOI"]
     crossref_item = _load("crossref-C1.json")["message"]["items"][0]
