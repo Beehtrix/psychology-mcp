@@ -17,12 +17,14 @@ Layer 3  Plugin manifest        open-biosciences-plugins/*/.mcp.json → the gat
 Layer 4  Skills                 bio-research/* · psychology-research/* · consumers
 ```
 
-**Status: Tier 0 complete (Crossref + OpenAlex jointly, 147 tests green, 2 gateway tools
-mounted).** `search_works` and `get_work` are live on the gateway, backed by a
-runtime-adaptive rate limiter, the two connectors, and the retraction merger.
+**Status: Tier 0 complete (Crossref + OpenAlex jointly), with PubMed/Europe PMC content
+fallback and 3 gateway tools.** `search_works`, `get_work`, and `get_work_content` are live
+on the gateway, backed by a runtime-adaptive rate limiter, the connector merger, and
+claim-content provenance.
 
-Next: Tier 1 (Europe PMC, then Semantic Scholar) mounts **behind the same two tools**, not
-as new tool pairs. Open work is tracked in Linear — see **Process** below.
+Europe PMC now supplies abstract/OA fallback behind the existing factual/content tools.
+Semantic Scholar remains an additive discovery source and mounts behind the same tool
+surface, not as a new pair.
 
 ## Read these before designing anything
 
@@ -214,8 +216,8 @@ inventory, and it lives here because it churns.
   (III) is enforced for the merged path only; a single-connector tool could still expose one.
 - **Uncheckable:** the protocol↛domain import rule, still guarded by docstrings only. Making
   it a lint rule or a test remains the cheapest available win.
-- **Gates that actually run:** `ruff`, `pyright`, 147 tests. `fastmcp inspect` is not yet in
-  CI (AGE-579) — and it caught a start-up failure the whole suite passed through.
+- **Gates that actually run:** `ruff`, `pyright`, the unit/contract test suite, and
+  `fastmcp inspect`.
 
 **Standing:**
 

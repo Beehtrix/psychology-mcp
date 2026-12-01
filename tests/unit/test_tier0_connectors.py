@@ -376,3 +376,58 @@ class TestClientsOverMockTransport:
         assert count == payload["meta"]["count"]
         assert works[0].cross_references.openalex_id == "W2409023364"
         await client.close()
+
+    async def test_openalex_key_is_sent_to_metadata_and_content_hosts(self, openalex_records):
+        seen: list[tuple[str, dict[str, str]]] = []
+
+        def handler(request):
+            seen.append((request.url.host or "", dict(request.url.params)))
+            if request.url.host == "content.openalex.org":
+                return httpx.Response(200, text="<TEI><text>Claim.</text></TEI>")
+            return httpx.Response(200, json=openalex_records[0])
+
+        client = oa.OpenAlexClient(
+            api_key="oa-test", contact_email="who@example.test", min_interval=0.0
+        )
+        client._client = httpx.AsyncClient(
+            base_url=oa.BASE_URL, transport=httpx.MockTransport(handler)
+        )
+
+        await client.get_work(openalex_records[0]["ids"]["doi"])
+        text = await client.get_content_text(
+            "https://content.openalex.org/works/W2409023364.grobid-xml"
+        )
+
+        assert text == "<TEI><text>Claim.</text></TEI>"
+        assert seen == [
+            (
+                "api.openalex.org",
+                {
+                    "mailto": "who@example.test",
+                    "api_key": "oa-test",
+                },
+            ),
+            ("content.openalex.org", {"api_key": "oa-test"}),
+        ]
+        await client.close()
+
+    async def test_openalex_content_rejects_non_allowlisted_https_host(self):
+        client = oa.OpenAlexClient(api_key="oa-test", min_interval=0.0)
+
+        with pytest.raises(ValueError, match="allowlisted HTTPS host"):
+            await client.get_content_text("https://example.test/article.xml")
+
+        await client.close()
+
+    async def test_openalex_content_rejects_relative_and_non_https_urls(self):
+        client = oa.OpenAlexClient(api_key="oa-test", min_interval=0.0)
+
+        for url in (
+            "/works/W1.grobid-xml",
+            "file:///tmp/article.xml",
+            "http://content.openalex.org/works/W1.grobid-xml",
+        ):
+            with pytest.raises(ValueError, match="allowlisted HTTPS host"):
+                await client.get_content_text(url)
+
+        await client.close()

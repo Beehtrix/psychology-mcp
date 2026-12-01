@@ -10,7 +10,9 @@ not taken from vendor documentation.
 
 import re
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import Field, field_validator
+
+from .base import OmitNoneModel
 
 # Patterns are deliberately permissive where the identifier space is genuinely open.
 # A DOI suffix, in particular, is unconstrained by the DOI spec.
@@ -27,7 +29,7 @@ CROSS_REF_PATTERNS = {
 }
 
 
-class CrossReferences(BaseModel):
+class CrossReferences(OmitNoneModel):
     """External identifiers for a work.
 
     Keys are omitted when no value exists — never null, never empty string

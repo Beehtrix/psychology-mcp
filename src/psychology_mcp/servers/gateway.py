@@ -9,8 +9,8 @@ server per connector. That is not a shortcut: all roster connectors return the S
 authoritatively supplies. Crossref classifies, OpenAlex clears retraction, and neither
 alone makes the envelope implementable (`DECISION.md` §1).
 
-Europe PMC and Semantic Scholar (Tier 1) will mount here as additional sources behind the
-same two tools, not as additional tool pairs.
+PubMed and Europe PMC supply content fallbacks behind the same factual lookup/content
+tools. Semantic Scholar remains an additive discovery source, not a separate tool pair.
 """
 
 from fastmcp import FastMCP
@@ -24,9 +24,12 @@ mcp: FastMCP = FastMCP(
     instructions=(
         "Scholarly literature retrieval for psychology, behavioural and social science. "
         "Two-phase per ADR-001 Section 3: search_works accepts natural language and returns "
-        "ranked candidates; get_work accepts ONLY a resolved identifier. Every work carries a "
-        "venue_class (what it is) and a classification_basis (how that was established) — read "
-        "both, because a class without its basis is not an admissibility warrant. "
+        "ranked, abstract-free candidates; get_work accepts ONLY a resolved identifier and "
+        "returns the normalized abstract plus provenance. Every work carries a venue_class "
+        "(what it is) and a classification_basis (how that was established) — read both, "
+        "because a class without its basis is not an admissibility warrant. "
+        "get_work_content accepts a resolved DOI and returns bounded plain text only from a "
+        "permitted open-access structured location. "
         "retraction_status 'unknown' means no consulted source reported the field; it is NOT a "
         "synonym for not-retracted. "
         "Note that pagination.total_count is a within-connector signal and must never be "

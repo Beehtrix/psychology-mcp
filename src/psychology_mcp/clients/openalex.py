@@ -16,16 +16,26 @@ OpenAlex is an INDEX, not a registration authority, so every classification it y
 `INDEX_ASSERTED` and never `REGISTERED` — the precedence rule recorded in AGE-575.
 """
 
+import os
 import re
 from typing import Any
 
 import httpx
 
 from ..models.cross_references import CrossReferences
-from ..models.work import ClassificationBasis, RetractionStatus, VenueClass, Work
+from ..models.work import (
+    ClassificationBasis,
+    ContentAvailability,
+    ContentSource,
+    FullTextFormat,
+    RetractionStatus,
+    VenueClass,
+    Work,
+)
 from .base import LiteratureClient
 
 BASE_URL = "https://api.openalex.org"
+CONTENT_ORIGINS = frozenset({"content.openalex.org"})
 
 # MEASURED 2026-08-16 against the live API: a `filter=doi:A|B|...` accepts up to 100 values.
 # 101 returns HTTP 400 with an explicit body - "Maximum number of values exceeded for doi."
@@ -120,16 +130,79 @@ def _cross_references(record: dict[str, Any]) -> CrossReferences:
     return CrossReferences(
         doi=ids.get("doi") or record.get("doi"),
         pmid=pmid_match.group(1) if pmid_match else None,
-        pmcid=(str(ids["pmcid"]).rsplit("/", 1)[-1] if ids.get("pmcid") else None),
+        pmcid=(str(ids["pmcid"]).rstrip("/").rsplit("/", 1)[-1] if ids.get("pmcid") else None),
         openalex_id=openalex_match.group(1) if openalex_match else None,
         issn=issn,
     )
+
+
+def abstract_text(record: dict[str, Any]) -> str | None:
+    """Reconstruct OpenAlex's inverted abstract index.
+
+    Sparse positions are tolerated because only occupied positions carry tokens, but
+    conflicting tokens at the same position or malformed token positions fail closed.
+    """
+    inverted = record.get("abstract_inverted_index")
+    if not isinstance(inverted, dict) or not inverted:
+        return None
+
+    positioned: dict[int, str] = {}
+    for token, raw_positions in inverted.items():
+        if not isinstance(token, str) or not isinstance(raw_positions, list):
+            return None
+        for raw_position in raw_positions:
+            if type(raw_position) is not int or raw_position < 0:
+                return None
+            other = positioned.get(raw_position)
+            if other is not None and other != token:
+                return None
+            positioned[raw_position] = token
+    if not positioned:
+        return None
+    return " ".join(positioned[position] for position in sorted(positioned))
+
+
+def _full_text_location(
+    record: dict[str, Any],
+) -> tuple[str | None, FullTextFormat | None, str | None]:
+    """Select one explicitly OA full-text location and its declared metadata."""
+    content_urls = record.get("content_urls") or {}
+    best = record.get("best_oa_location") or {}
+    primary = record.get("primary_location") or {}
+    open_access = record.get("open_access") or {}
+    has_oa_location = (
+        any(location.get("is_oa") is True for location in (best, primary))
+        or open_access.get("is_oa") is True
+    )
+    if not has_oa_location:
+        return None, None, None
+
+    if content_urls.get("grobid_xml"):
+        return (
+            str(content_urls["grobid_xml"]),
+            FullTextFormat.XML,
+            best.get("license"),
+        )
+    pdf = content_urls.get("pdf") or best.get("pdf_url") or open_access.get("oa_url")
+    if pdf:
+        raw = str(pdf).lower()
+        fmt = FullTextFormat.PDF if raw.endswith(".pdf") or "/pdf" in raw else FullTextFormat.HTML
+        return str(pdf), fmt, best.get("license") or primary.get("license")
+    if best.get("landing_page_url") and best.get("is_oa") is True:
+        return (
+            str(best["landing_page_url"]),
+            FullTextFormat.HTML,
+            best.get("license"),
+        )
+    return None, None, None
 
 
 def to_work(record: dict[str, Any]) -> Work:
     """Map one OpenAlex work record into the literature envelope."""
     venue_class, basis = classify(record)
     source = _source(record)
+    abstract = abstract_text(record)
+    full_text_url, full_text_format, full_text_license = _full_text_location(record)
     return Work(
         cross_references=_cross_references(record),
         title=record.get("display_name") or record.get("title"),
@@ -146,6 +219,16 @@ def to_work(record: dict[str, Any]) -> Work:
         publisher=source.get("host_organization_name"),
         retraction_status=retraction_status(record),
         oa_status=(record.get("open_access") or {}).get("oa_status"),
+        abstract=abstract,
+        abstract_source=ContentSource.OPENALEX if abstract else None,
+        content_availability=ContentAvailability.from_presence(
+            has_abstract=abstract is not None,
+            has_oa_location=full_text_url is not None,
+        ),
+        full_text_url=full_text_url,
+        full_text_format=full_text_format,
+        full_text_license=full_text_license,
+        full_text_source=ContentSource.OPENALEX if full_text_url else None,
         discovery_route="openalex",
     )
 
@@ -153,16 +236,24 @@ def to_work(record: dict[str, Any]) -> Work:
 class OpenAlexClient(LiteratureClient):
     """Async OpenAlex client.
 
-    Keyless. The polite pool is entered via a `mailto` parameter, exactly as with Crossref.
-    Rate posture is adopted from response headers where OpenAlex publishes them (AGE-576);
-    nothing is hardcoded.
+    Metadata is keyless-compatible. A free `OPENALEX_API_KEY` raises the metadata
+    allowance and is required by OpenAlex's content-download endpoint. The polite pool
+    contact still travels separately as `mailto`.
     """
 
-    def __init__(self, contact_email: str | None = None, **kwargs: Any) -> None:
+    def __init__(
+        self,
+        contact_email: str | None = None,
+        api_key: str | None = None,
+        **kwargs: Any,
+    ) -> None:
         kwargs.setdefault("min_interval", 0.2)
         kwargs.setdefault("concurrency", 4)
         super().__init__(base_url=BASE_URL, **kwargs)
         self._contact = (contact_email or "").strip()
+        self._api_key = (
+            api_key if api_key is not None else os.environ.get("OPENALEX_API_KEY", "")
+        ).strip()
         self._credits_limit: int | None = None
         self._credits_remaining: int | None = None
 
@@ -170,7 +261,28 @@ class OpenAlexClient(LiteratureClient):
         params = dict(extra)
         if self._contact:
             params["mailto"] = self._contact
+        if self._api_key:
+            params["api_key"] = self._api_key
         return params
+
+    async def _content_params(self) -> dict[str, str]:
+        return {"api_key": self._api_key} if self._api_key else {}
+
+    @property
+    def is_content_configured(self) -> bool:
+        """Whether authenticated OpenAlex content retrieval is available."""
+        return bool(self._api_key)
+
+    async def get_content_text(self, url: str, *, max_bytes: int = 2_000_000) -> str:
+        parsed = httpx.URL(url)
+        if parsed.scheme != "https" or parsed.host not in CONTENT_ORIGINS:
+            raise ValueError("OpenAlex content URL must use an allowlisted HTTPS host")
+        return await self.get_text(
+            str(parsed),
+            params=await self._content_params(),
+            accept="application/xml, text/xml",
+            max_bytes=max_bytes,
+        )
 
     def _on_response(self, response: httpx.Response) -> None:
         """Record OpenAlex's daily CREDIT budget.

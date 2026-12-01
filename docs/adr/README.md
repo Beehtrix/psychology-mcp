@@ -15,10 +15,10 @@ ADR unless and until the platform accepts one.
 
 | ADR | Mandate | How it applies here |
 |---|---|---|
-| **001 §2** Hybrid client | Strict async `httpx` for modern APIs; `run_in_executor` only for legacy sync SDKs, which must then expose batch tools | **No exception needed.** All roster candidates are REST/JSON. `clients/base.py` is async throughout |
+| **001 §2** Hybrid client | Strict async `httpx` for modern APIs; `run_in_executor` only for legacy sync SDKs, which must then expose batch tools | **No exception needed.** Roster connectors are async REST APIs using JSON metadata and, where required for permitted OA retrieval, XML content. `clients/base.py` is async throughout |
 | **001 §3** Fuzzy-to-Fact | Phase 1 natural language → ranked candidates; Phase 2 accepts **only** resolved CURIEs; raw string → `UNRESOLVED_ENTITY` | `search_works(query)` → `get_work(doi)`. **The DOI is the CURIE.** Semantic Scholar additionally accepts `CorpusId:`, `PMID:`, `ARXIV:` — useful for records that carry a type but no DOI |
 | **001 §4** Agentic Biolink | Every entity response carries `cross_references` per a Key Registry | Vocabulary is bibliographic, not Biolink. See `models/cross_references.py` — nine keys, availability **measured** across 49 cells |
-| **001 §5** Tool/Resource bifurcation | Tools return JSON capped at 50; Resources return raw text via custom URI schemes | Full text is a Resource (`work://fulltext/{doi}`), not a Tool payload |
+| **001 §5** Tool/Resource bifurcation | Tools return bounded JSON; Resources return raw text via custom URI schemes | `get_work_content(doi, format="text")` is the audited, bounded primary full-text surface; a resource alias is optional rather than required |
 | **001 §6** Triangulation | Verify high-stakes assertions across `cross_references` | Two connectors agreeing on a DOI is a triangulation success. Single-source provenance is a recorded weakness, carried in `Work.discovery_route` |
 | **001 §7** Token budgeting | Batch tools **must** accept `slim=True`; page size 50 | **Adapted.** ADR-001's triple is `id`/`name`/`score`; literature uses **`doi`/`title`/`venue_class`** so an agent can triage relevance *and admissibility* together — a score cannot distinguish an article from a blog post |
 | **001 §8** Canonical envelopes | Exact pagination and error shapes | **Adopted verbatim** in `models/envelopes.py`. One documented caveat: `total_count` is a within-connector signal — the discovery pass measured three orders of magnitude between connectors, so it must never be compared or summed across them |
@@ -44,7 +44,13 @@ Recorded here so a future reader does not mistake them for platform policy:
    assert them; a Layer-4 publisher heuristic does.
 4. **Asymmetric retraction semantics** — OpenAlex reports the field always; Crossref only
    in the affirmative. `unknown` is therefore distinct from `not-retracted`.
-5. **Declared rather than discovered rate posture, for one connector.** ADR-007 mandates
+5. **Orthogonal content availability** — an abstract and an OA location are different
+   facts. `Work` reports `metadata_only`, `abstract_only`, `oa_location_only`, or
+   `abstract_and_oa_location`. Search never carries abstract/full-text bodies.
+6. **Bounded, licensed full text** — `get_work` carries abstract text and safe OA
+   location metadata; `get_work_content` fetches plain text only from structured
+   locations with an explicitly supported permissive license and reports truncation.
+7. **Declared rather than discovered rate posture, for one connector.** ADR-007 mandates
    reading `x-rate-limit-*` at runtime. Crossref does publish them — and MEASURED, its
    polite-pool limit moved 3 → 10 req/s inside 24 hours, which is what makes the runtime
    read worth having. **Semantic Scholar publishes nothing**: a 429 carries only

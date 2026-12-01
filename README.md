@@ -3,7 +3,8 @@
 > Layer 2 for the psychology half of the Open Biosciences platform — FastMCP wrappers for
 > scholarly literature APIs, returning works that carry **what they are** and **how we know**.
 
-**Status: scaffolded. No connector servers built yet.**
+**Status: deployed Tier-0 gateway with claim-bearing abstract retrieval and bounded OA
+full-text access.**
 
 ---
 
@@ -69,17 +70,37 @@ heuristic. The server does not assert what it cannot know.
 
 Design: `docs/research/connectors/06-literature-envelope.md` in `open-biosciences-plugins`.
 
+## Claim-bearing content
+
+- `search_works()` remains a triage projection and never returns abstracts or article text.
+- `get_work(doi)` returns a normalized abstract when Crossref, OpenAlex, PubMed, or
+  Europe PMC supplies one, plus `abstract_source` and `content_availability`.
+- `content_availability` is orthogonal:
+  `metadata_only`, `abstract_only`, `oa_location_only`, or `abstract_and_oa_location`.
+- `get_work_content(doi, format="text")` retrieves bounded plain text only from an
+  explicit OA XML location carrying a supported permissive license. It reports source,
+  license, truncation, and retrieval time.
+- Closed, absent, malformed, or unlicensed content returns `CONTENT_UNAVAILABLE`;
+  it is never represented as a successful full-text result.
+
 ## Layout
 
 ```
 src/psychology_mcp/
 ├── clients/     one module per connector (ADR-006 single-writer package)
-│   └── base.py  async httpx + pooling (FROZEN)
+│   ├── base.py      async httpx + pooling + adaptive retries
+│   ├── crossref.py  registered classification + JATS abstracts
+│   ├── openalex.py  retraction + inverted abstracts + OA locations
+│   ├── pubmed.py    PMID abstract fallback
+│   └── europepmc.py abstract/OA XML fallback
+├── content.py   shared XML/markup normalization
 ├── models/
 │   ├── envelopes.py         ADR-001 §8 — protocol types, adopted verbatim
 │   ├── cross_references.py  Literature Key Registry — protocol type
-│   └── work.py              domain type: venue_class, classification_basis
+│   ├── base.py              null-omitting FastMCP serialization
+│   └── work.py              bibliographic + claim-content domain types
 └── servers/
+    ├── literature.py        search, strict lookup, bounded content tool
     └── gateway.py           unified gateway (ADR-004 singleton; @mcp.on_event FORBIDDEN)
 ```
 
@@ -87,8 +108,12 @@ src/psychology_mcp/
 
 ```bash
 uv sync --extra dev
-uv run pytest tests -q
+uv run pytest -m unit -q
+uv run pytest -m contract -q
+uv run pytest -m integration --run-integration -q
 uv run ruff check .
+uv run pyright
+uv run fastmcp inspect fastmcp.json
 ```
 
 Set `PSYCHOLOGY_MCP_CONTACT_EMAIL` to enter the Crossref and OpenAlex polite pools —
@@ -103,5 +128,6 @@ inheritance.
 
 ## License
 
-MIT. Data returned by each API remains subject to its provider's terms; this repo wraps
-public APIs and redistributes nothing.
+MIT. Bibliographic data remains subject to its provider's terms. Bounded full text is
+returned only from explicitly OA, retrieval-permitted sources and carries source/license
+metadata for downstream compliance.

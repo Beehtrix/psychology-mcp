@@ -47,6 +47,7 @@ _H_CONCURRENCY = "x-concurrency-limit"
 _INTERVAL_UNITS = {"ms": 0.001, "s": 1.0, "m": 60.0, "h": 3600.0}
 
 RETRYABLE_STATUS = frozenset({429, 500, 502, 503, 504})
+DEFAULT_MAX_RESPONSE_BYTES = 2_000_000
 
 
 def parse_interval(raw: str) -> float | None:
@@ -232,6 +233,8 @@ class LiteratureClient:
                 timeout=timeout,
                 limits=limits,
                 headers={"Accept": "application/json", "User-Agent": USER_AGENT},
+                follow_redirects=False,
+                max_redirects=3,
             )
         return self._client
 
@@ -259,13 +262,69 @@ class LiteratureClient:
             httpx.HTTPStatusError: on a non-2xx response after attempts are exhausted.
             httpx.TransportError: on a transport failure after attempts are exhausted.
         """
+        response = await self._get_response(path, params=params)
+        return response.json()
+
+    async def get_text(
+        self,
+        path: str,
+        params: dict[str, Any] | None = None,
+        *,
+        accept: str = "application/xml, text/html;q=0.9, text/plain;q=0.8",
+        max_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+    ) -> str:
+        """GET text while bounding transfer size and retaining retry discipline."""
+        client = await self._get_client()
+        last_exc: Exception | None = None
+        for attempt in range(self._max_attempts):
+            try:
+                async with self._gate:
+                    async with client.stream(
+                        "GET", path, params=params, headers={"Accept": accept}
+                    ) as response:
+                        await self._gate.observe(response.headers)
+                        self._on_response(response)
+                        if (
+                            response.status_code in RETRYABLE_STATUS
+                            and attempt < self._max_attempts - 1
+                        ):
+                            retry_after = parse_retry_after(response.headers.get("retry-after", ""))
+                            await asyncio.sleep(self._backoff_delay(attempt, retry_after))
+                            continue
+                        response.raise_for_status()
+                        chunks: list[bytes] = []
+                        size = 0
+                        async for chunk in response.aiter_bytes():
+                            size += len(chunk)
+                            if size > max_bytes:
+                                raise httpx.StreamError(f"response exceeded {max_bytes} bytes")
+                            chunks.append(chunk)
+                        return b"".join(chunks).decode(response.encoding or "utf-8")
+            except httpx.TransportError as exc:
+                last_exc = exc
+                if attempt == self._max_attempts - 1:
+                    raise
+                await asyncio.sleep(self._backoff_delay(attempt, None))
+        if last_exc is not None:  # pragma: no cover - defensive
+            raise last_exc
+        raise RuntimeError("unreachable: text retry loop exited without result")
+
+    async def _get_response(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        accept: str | None = None,
+    ) -> httpx.Response:
+        """GET one response, applying rate admission, backoff, and transient retries."""
         client = await self._get_client()
         last_exc: Exception | None = None
 
         for attempt in range(self._max_attempts):
             try:
                 async with self._gate:
-                    response = await client.get(path, params=params)
+                    headers = {"Accept": accept} if accept else None
+                    response = await client.get(path, params=params, headers=headers)
             except httpx.TransportError as exc:
                 last_exc = exc
                 if attempt == self._max_attempts - 1:
@@ -284,7 +343,7 @@ class LiteratureClient:
                 continue
 
             response.raise_for_status()
-            return response.json()
+            return response
 
         if last_exc is not None:  # pragma: no cover - defensive
             raise last_exc

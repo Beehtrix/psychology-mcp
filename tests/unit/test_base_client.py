@@ -245,6 +245,15 @@ class TestRetryBehaviour:
         assert calls["n"] == 2
         await client.close()
 
+    async def test_get_text_rejects_oversized_response_while_streaming(self):
+        def handler(request):
+            return httpx.Response(200, content=b"x" * 12)
+
+        client = _Client(handler, min_interval=0.0)
+        with pytest.raises(httpx.StreamError, match="exceeded 10 bytes"):
+            await client.get_text("/article.xml", max_bytes=10)
+        await client.close()
+
     async def test_retry_after_seconds_takes_precedence_over_jitter(self, captured_sleeps):
         calls = {"n": 0}
 
