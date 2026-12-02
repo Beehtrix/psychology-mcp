@@ -13,6 +13,8 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel, Field
 
+from .base import OmitNoneModel
+
 T = TypeVar("T")
 
 
@@ -25,15 +27,19 @@ class ErrorCode(StrEnum):
     RATE_LIMITED = "RATE_LIMITED"
     UPSTREAM_ERROR = "UPSTREAM_ERROR"
     INVALID_CROSS_REFERENCE = "INVALID_CROSS_REFERENCE"
+    CONTENT_UNAVAILABLE = "CONTENT_UNAVAILABLE"
 
 
-class ErrorDetail(BaseModel):
+class ErrorDetail(OmitNoneModel):
     """Error detail object within ErrorEnvelope."""
 
     code: ErrorCode = Field(description="Error code from registry")
     message: str = Field(description="Human-readable error message")
     recovery_hint: str = Field(description="Agent-actionable guidance for recovery")
     invalid_input: str | None = Field(default=None, description="The input that caused the error")
+    source: str | None = Field(default=None, description="Upstream source involved")
+    source_url: str | None = Field(default=None, description="Upstream source URL involved")
+    license: str | None = Field(default=None, description="Declared upstream license")
 
 
 class ErrorEnvelope(BaseModel):
@@ -101,6 +107,29 @@ class ErrorEnvelope(BaseModel):
                 code=ErrorCode.UPSTREAM_ERROR,
                 message=message,
                 recovery_hint=f"{source} may be temporarily unavailable. Retry later.",
+            )
+        )
+
+    @classmethod
+    def content_unavailable(
+        cls,
+        identifier: str,
+        detail: str,
+        *,
+        source: str | None = None,
+        source_url: str | None = None,
+        license: str | None = None,
+    ) -> "ErrorEnvelope":
+        """The work resolved, but no permitted bounded full text could be retrieved."""
+        return cls(
+            error=ErrorDetail(
+                code=ErrorCode.CONTENT_UNAVAILABLE,
+                message=f"No retrievable full text is available for '{identifier}'. {detail}",
+                recovery_hint="Use get_work to inspect the abstract and OA location metadata.",
+                invalid_input=identifier,
+                source=source,
+                source_url=source_url,
+                license=license,
             )
         )
 

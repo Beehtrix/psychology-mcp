@@ -19,8 +19,16 @@ than read from documentation:
 import html
 from typing import Any
 
+from ..content import normalise_markup
 from ..models.cross_references import CrossReferences
-from ..models.work import ClassificationBasis, RetractionStatus, VenueClass, Work
+from ..models.work import (
+    ClassificationBasis,
+    ContentAvailability,
+    ContentSource,
+    RetractionStatus,
+    VenueClass,
+    Work,
+)
 from .base import LiteratureClient
 
 BASE_URL = "https://api.crossref.org"
@@ -51,6 +59,11 @@ _TYPE_TO_VENUE: dict[str, VenueClass] = {
     # literature". Falling through to UNVERIFIED keeps `source_type` visible for a Layer-4
     # decision instead of asserting a class from a demonstrably heterogeneous type.
 }
+
+
+def abstract_text(value: Any) -> str | None:
+    """Normalize a Crossref abstract, rejecting content-free boilerplate."""
+    return normalise_markup(value)
 
 
 def _first(value: Any) -> str | None:
@@ -130,6 +143,7 @@ def retraction_status(item: dict[str, Any]) -> RetractionStatus:
 def to_work(item: dict[str, Any]) -> Work:
     """Map one Crossref work record into the literature envelope."""
     venue_class, basis = classify(item)
+    abstract = abstract_text(item.get("abstract"))
     return Work(
         cross_references=CrossReferences(
             doi=item.get("DOI"),
@@ -145,6 +159,12 @@ def to_work(item: dict[str, Any]) -> Work:
         venue=_text(item.get("container-title")),
         publisher=html.unescape(item["publisher"]) if item.get("publisher") else None,
         retraction_status=retraction_status(item),
+        abstract=abstract,
+        abstract_source=ContentSource.CROSSREF if abstract else None,
+        content_availability=ContentAvailability.from_presence(
+            has_abstract=abstract is not None,
+            has_oa_location=False,
+        ),
         discovery_route="crossref",
     )
 

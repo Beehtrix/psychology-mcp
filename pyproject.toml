@@ -32,10 +32,12 @@ asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 markers = [
     "unit: marks tests as unit tests (no network required)",
+    "contract: marks MCP wire/schema contract tests",
     "integration: marks tests as integration tests (require network)",
     "e2e: marks tests as end-to-end tests (require live server)",
     "crossref: tests for the Crossref DOI registry",
     "openalex: tests for the OpenAlex scholarly index",
     "europepmc: tests for Europe PMC",
+    "pubmed: tests for PubMed E-utilities",
     "semanticscholar: tests for the Semantic Scholar Academic Graph",
 ]

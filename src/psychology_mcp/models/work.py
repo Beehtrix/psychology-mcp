@@ -13,8 +13,9 @@ both are load-bearing — see `VenueClass` and `ClassificationBasis`.
 
 from enum import StrEnum
 
-from pydantic import BaseModel, Field
+from pydantic import Field
 
+from .base import OmitNoneModel
 from .cross_references import CrossReferences
 
 
@@ -93,7 +94,45 @@ class RetractionStatus(StrEnum):
     """No consulted source reports the field. NOT a synonym for not-retracted."""
 
 
-class Work(BaseModel):
+class ContentAvailability(StrEnum):
+    """Orthogonal states for text actually present versus an OA location discovered."""
+
+    METADATA_ONLY = "metadata_only"
+    ABSTRACT_ONLY = "abstract_only"
+    OA_LOCATION_ONLY = "oa_location_only"
+    ABSTRACT_AND_OA_LOCATION = "abstract_and_oa_location"
+
+    @classmethod
+    def from_presence(cls, *, has_abstract: bool, has_oa_location: bool) -> "ContentAvailability":
+        if has_abstract and has_oa_location:
+            return cls.ABSTRACT_AND_OA_LOCATION
+        if has_abstract:
+            return cls.ABSTRACT_ONLY
+        if has_oa_location:
+            return cls.OA_LOCATION_ONLY
+        return cls.METADATA_ONLY
+
+
+class ContentSource(StrEnum):
+    """Upstream system that supplied claim-bearing or full-text location data."""
+
+    CROSSREF = "crossref"
+    OPENALEX = "openalex"
+    PUBMED = "pubmed"
+    EUROPE_PMC = "europepmc"
+    SEMANTIC_SCHOLAR = "semanticscholar"
+
+
+class FullTextFormat(StrEnum):
+    """Supported upstream or normalized full-text formats."""
+
+    TEXT = "text"
+    HTML = "html"
+    XML = "xml"
+    PDF = "pdf"
+
+
+class Work(OmitNoneModel):
     """A scholarly item in the Agentic-Literature schema (ADR-001 Section 4)."""
 
     # Identity
@@ -121,6 +160,16 @@ class Work(BaseModel):
     retraction_status: RetractionStatus = Field(default=RetractionStatus.UNKNOWN)
     oa_status: str | None = Field(default=None)
 
+    # Claim-bearing content and lawful OA location metadata. Abstract text is deliberately
+    # omitted from search projections; it belongs to strict `get_work` retrieval.
+    abstract: str | None = Field(default=None)
+    abstract_source: ContentSource | None = Field(default=None)
+    content_availability: ContentAvailability = Field(default=ContentAvailability.METADATA_ONLY)
+    full_text_url: str | None = Field(default=None)
+    full_text_format: FullTextFormat | None = Field(default=None)
+    full_text_license: str | None = Field(default=None)
+    full_text_source: ContentSource | None = Field(default=None)
+
     # Axis B — how we found it. Provenance only; NEVER contributes to venue class or tier.
     discovery_route: str | None = Field(
         default=None,
@@ -145,3 +194,34 @@ class Work(BaseModel):
             "title": self.title,
             "venue_class": self.venue_class.value,
         }
+
+    def for_search(self) -> "Work":
+        """Return the full metadata projection used for `search_works`.
+
+        `content_availability` remains visible for triage, while the claim-bearing text
+        and locations stay on the strict lookup path to bound multi-hit context.
+        """
+        return self.model_copy(
+            update={
+                "abstract": None,
+                "abstract_source": None,
+                "full_text_url": None,
+                "full_text_format": None,
+                "full_text_license": None,
+                "full_text_source": None,
+            }
+        )
+
+
+class WorkContent(OmitNoneModel):
+    """Bounded, provenance-bearing full-text result."""
+
+    doi: str
+    content: str
+    format: FullTextFormat = Field(default=FullTextFormat.TEXT)
+    source_url: str
+    source: ContentSource
+    license: str | None = Field(default=None)
+    truncated: bool = Field(default=False)
+    original_char_count: int
+    retrieved_at: str

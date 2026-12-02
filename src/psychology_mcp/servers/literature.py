@@ -14,6 +14,8 @@ ADR-004 lifecycle: module-level singletons. `@mcp.on_event` is FORBIDDEN.
 """
 
 import asyncio
+import datetime
+import json
 import os
 import re
 from typing import Any
@@ -25,12 +27,22 @@ from fastmcp import FastMCP
 # using relative imports raises "attempted relative import with no known parent" at start-up.
 # biosciences-mcp's gateway uses absolute imports for the same reason.
 from psychology_mcp.clients.crossref import CrossrefClient
+from psychology_mcp.clients.europepmc import EuropePMCClient
 from psychology_mcp.clients.openalex import OpenAlexClient
+from psychology_mcp.clients.pubmed import PubMedClient
 from psychology_mcp.clients.semanticscholar import SemanticScholarClient
+from psychology_mcp.content import xml_document_text
 from psychology_mcp.errors import DOI_PATTERN, from_http_error, from_transport_error
 from psychology_mcp.merge import merge_works
 from psychology_mcp.models.envelopes import ErrorEnvelope, PaginationEnvelope
-from psychology_mcp.models.work import RetractionStatus, Work
+from psychology_mcp.models.work import (
+    ContentAvailability,
+    ContentSource,
+    FullTextFormat,
+    RetractionStatus,
+    Work,
+    WorkContent,
+)
 
 mcp: FastMCP = FastMCP(name="psychology-literature")
 
@@ -39,6 +51,8 @@ _CONTACT = os.environ.get("PSYCHOLOGY_MCP_CONTACT_EMAIL", "").strip()
 _crossref: CrossrefClient | None = None
 _openalex: OpenAlexClient | None = None
 _semanticscholar: SemanticScholarClient | None = None
+_pubmed: PubMedClient | None = None
+_europepmc: EuropePMCClient | None = None
 
 # Accepted identifier grammar for the strict tool (constitution II / R4). A bare DOI is
 # canonical; the two common decorated forms are normalised rather than rejected, because
@@ -46,6 +60,8 @@ _semanticscholar: SemanticScholarClient | None = None
 # pedantry, not safety. Anything else is UNRESOLVED_ENTITY.
 _DOI_RE = re.compile(DOI_PATTERN)
 _DOI_DECORATION = re.compile(r"^\s*(?:doi:|https?://(?:dx\.)?doi\.org/)", re.IGNORECASE)
+MAX_FULL_TEXT_CHARS = 50_000
+_RETRIEVABLE_LICENSES = frozenset({"cc0", "cc-by", "cc-by-sa"})
 
 
 def get_crossref() -> CrossrefClient:
@@ -76,6 +92,22 @@ def get_semanticscholar() -> SemanticScholarClient:
     if _semanticscholar is None:
         _semanticscholar = SemanticScholarClient()
     return _semanticscholar
+
+
+def get_pubmed() -> PubMedClient:
+    """Module-level PubMed singleton used only for abstract fallback."""
+    global _pubmed
+    if _pubmed is None:
+        _pubmed = PubMedClient()
+    return _pubmed
+
+
+def get_europepmc() -> EuropePMCClient:
+    """Module-level Europe PMC singleton for abstract and OA-location fallback."""
+    global _europepmc
+    if _europepmc is None:
+        _europepmc = EuropePMCClient()
+    return _europepmc
 
 
 def normalise_doi(raw: str) -> str | None:
@@ -234,6 +266,8 @@ async def search_works(
     Queries Crossref and OpenAlex concurrently and merges on DOI. Every returned work
     carries `venue_class` (what it is) and `classification_basis` (how that was
     established) — read both; a class without its basis is not an admissibility warrant.
+    Search is always abstract-free, including `slim=False`; call `get_work` for the
+    normalized abstract and `content_availability` details.
 
     Args:
         query: Natural language. Titles, topics, author names all work.
@@ -290,7 +324,14 @@ async def search_works(
         try:
             s2_works, _s2_total = await semanticscholar.search_works(query, limit=limit)
             merged = _fold_in_semanticscholar(merged, s2_works, limit)
-        except (httpx.HTTPStatusError, httpx.TransportError):
+        except (
+            httpx.HTTPStatusError,
+            httpx.TransportError,
+            json.JSONDecodeError,
+            AttributeError,
+            TypeError,
+            ValueError,
+        ):
             pass
 
     merged = merged[:limit]
@@ -300,7 +341,11 @@ async def search_works(
         return PaginationEnvelope.create(
             items=[w.slim() for w in merged], total_count=None, page_size=limit
         )
-    return PaginationEnvelope.create(items=merged, total_count=None, page_size=limit)
+    return PaginationEnvelope.create(
+        items=[work.for_search() for work in merged],
+        total_count=None,
+        page_size=limit,
+    )
 
 
 @mcp.tool
@@ -315,10 +360,10 @@ async def get_work(doi: str) -> Work | ErrorEnvelope:
         doi: A resolved DOI.
 
     Returns:
-        The merged Work — Crossref for classification, OpenAlex for retraction — or an
-        ErrorEnvelope. `retraction_status` is never cached and is re-read on every call: a
-        work becoming retracted after a cache was populated is the event the field exists
-        to report.
+        The merged Work — Crossref for classification, OpenAlex for retraction, and
+        normalized claim-bearing content with provenance — or an ErrorEnvelope.
+        `retraction_status` is never cached and is re-read on every call: a work becoming
+        retracted after a cache was populated is the event the field exists to report.
     """
     resolved = normalise_doi(doi)
     if resolved is None:
@@ -344,7 +389,230 @@ async def get_work(doi: str) -> Work | ErrorEnvelope:
             return ErrorEnvelope.entity_not_found(resolved)
         return _as_error("Crossref", crossref_exc or openalex_exc)
 
-    return merge_works(crossref_work, openalex_work).work
+    merged = merge_works(crossref_work, openalex_work).work
+    return await _enrich_content(merged)
+
+
+def _normalise_retrievable_license(value: str | None) -> str | None:
+    """Return a declared permissive OA license or None when retrieval is not safe."""
+    if not value:
+        return None
+    normalized = re.sub(r"[\s_]+", "-", value.strip().lower().rstrip("/"))
+    if "publicdomain/zero" in normalized:
+        return "cc0"
+    for prefix in (
+        "https://creativecommons.org/licenses/",
+        "http://creativecommons.org/licenses/",
+    ):
+        if normalized.startswith(prefix):
+            normalized = normalized.removeprefix(prefix).lstrip("/")
+            break
+    normalized = re.sub(r"/\d+(?:\.\d+)?$", "", normalized)
+    normalized = re.sub(r"-(?:\d+(?:\.\d+)?)$", "", normalized)
+    aliases = {
+        "cc0": "cc0",
+        "by": "cc-by",
+        "by-sa": "cc-by-sa",
+        "cc-by": "cc-by",
+        "cc-by-sa": "cc-by-sa",
+    }
+    if normalized in aliases:
+        return aliases[normalized]
+    return None
+
+
+async def _enrich_content(work: Work) -> Work:
+    """Fill missing abstract/OA metadata without making content fallback fatal."""
+    abstract = work.abstract
+    abstract_source = work.abstract_source
+    full_text_url = work.full_text_url
+    full_text_format = work.full_text_format
+    full_text_license = work.full_text_license
+    full_text_source = work.full_text_source
+
+    if not abstract and work.cross_references.pmid:
+        try:
+            abstract = await get_pubmed().get_abstract(work.cross_references.pmid)
+            if abstract:
+                abstract_source = ContentSource.PUBMED
+        except (httpx.HTTPStatusError, httpx.TransportError, ValueError):
+            pass
+
+    has_retrievable_xml = (
+        full_text_url is not None
+        and full_text_format is FullTextFormat.XML
+        and _normalise_retrievable_license(full_text_license) in _RETRIEVABLE_LICENSES
+        and (
+            full_text_source is ContentSource.EUROPE_PMC
+            or (full_text_source is ContentSource.OPENALEX and get_openalex().is_content_configured)
+        )
+    )
+    needs_europe_pmc = (
+        not abstract and bool(work.cross_references.pmid or work.cross_references.pmcid)
+    ) or (not has_retrievable_xml and bool(work.cross_references.pmcid))
+    if needs_europe_pmc:
+        try:
+            result = await get_europepmc().get_content(
+                pmid=work.cross_references.pmid,
+                pmcid=work.cross_references.pmcid,
+            )
+            if not abstract and result.abstract:
+                abstract = result.abstract
+                abstract_source = ContentSource.EUROPE_PMC
+            if (
+                not has_retrievable_xml
+                and result.full_text_url
+                and _normalise_retrievable_license(result.license) in _RETRIEVABLE_LICENSES
+            ):
+                full_text_url = result.full_text_url
+                full_text_format = FullTextFormat.XML
+                full_text_license = result.license
+                full_text_source = ContentSource.EUROPE_PMC
+        except (
+            httpx.HTTPStatusError,
+            httpx.TransportError,
+            json.JSONDecodeError,
+            AttributeError,
+            TypeError,
+            ValueError,
+        ):
+            pass
+
+    return work.model_copy(
+        update={
+            "abstract": abstract,
+            "abstract_source": abstract_source,
+            "full_text_url": full_text_url,
+            "full_text_format": full_text_format,
+            "full_text_license": full_text_license,
+            "full_text_source": full_text_source,
+            "content_availability": ContentAvailability.from_presence(
+                has_abstract=abstract is not None,
+                has_oa_location=full_text_url is not None,
+            ),
+        }
+    )
+
+
+@mcp.tool
+async def get_work_content(doi: str, format: str = "text") -> WorkContent | ErrorEnvelope:
+    """Retrieve bounded plain text from a permitted open-access full-text location.
+
+    The DOI is resolved through `get_work` first. XML OA content is normalized to plain
+    text and capped at 50,000 characters. PDF-only or unlicensed locations remain
+    metadata on `get_work`; they are not fetched through this tool.
+    """
+    if format != "text":
+        return ErrorEnvelope.content_unavailable(
+            doi, "Only the bounded 'text' output format is supported."
+        )
+
+    resolved = normalise_doi(doi)
+    if resolved is None:
+        return ErrorEnvelope.unresolved_entity(doi)
+
+    work_result = await get_work.fn(resolved)
+    if isinstance(work_result, ErrorEnvelope):
+        return work_result
+    if not work_result.full_text_url or not work_result.full_text_source:
+        return ErrorEnvelope.content_unavailable(
+            resolved, "No explicit OA full-text location was discovered."
+        )
+    license_key = _normalise_retrievable_license(work_result.full_text_license)
+    if license_key not in _RETRIEVABLE_LICENSES:
+        return ErrorEnvelope.content_unavailable(
+            resolved,
+            "The location lacks a retrieval-permitted open license.",
+            source=work_result.full_text_source.value,
+            source_url=work_result.full_text_url,
+            license=work_result.full_text_license,
+        )
+    if work_result.full_text_format is not FullTextFormat.XML:
+        return ErrorEnvelope.content_unavailable(
+            resolved,
+            "A parseable structured OA representation is not available.",
+            source=work_result.full_text_source.value,
+            source_url=work_result.full_text_url,
+            license=license_key,
+        )
+    raw: str | None = None
+    try:
+        if work_result.full_text_source is ContentSource.OPENALEX:
+            raw = await get_openalex().get_content_text(work_result.full_text_url)
+        elif work_result.full_text_source is ContentSource.EUROPE_PMC:
+            raw = await get_europepmc().get_full_text_xml(work_result.full_text_url)
+        else:
+            return ErrorEnvelope.content_unavailable(
+                resolved, "The full-text source is not configured for retrieval."
+            )
+    except (httpx.HTTPStatusError, httpx.TransportError, ValueError) as exc:
+        fallback = None
+        if (
+            work_result.full_text_source is ContentSource.OPENALEX
+            and work_result.cross_references.pmcid
+        ):
+            try:
+                fallback = await get_europepmc().get_content(
+                    pmid=None, pmcid=work_result.cross_references.pmcid
+                )
+                fallback_license = _normalise_retrievable_license(fallback.license)
+                if fallback.full_text_url and fallback_license in _RETRIEVABLE_LICENSES:
+                    raw = await get_europepmc().get_full_text_xml(fallback.full_text_url)
+                    work_result = work_result.model_copy(
+                        update={
+                            "full_text_url": fallback.full_text_url,
+                            "full_text_source": ContentSource.EUROPE_PMC,
+                            "full_text_license": fallback.license,
+                            "full_text_format": FullTextFormat.XML,
+                        }
+                    )
+                    license_key = fallback_license
+                else:
+                    fallback = None
+            except (httpx.HTTPStatusError, httpx.TransportError, ValueError):
+                fallback = None
+        if fallback is None:
+            if isinstance(exc, httpx.HTTPStatusError):
+                detail = f"HTTP {exc.response.status_code}"
+            else:
+                detail = type(exc).__name__
+            return ErrorEnvelope.content_unavailable(
+                resolved,
+                f"The OA location could not be retrieved ({detail}).",
+                source=work_result.full_text_source.value,
+                source_url=work_result.full_text_url,
+                license=work_result.full_text_license,
+            )
+    if raw is None:
+        return ErrorEnvelope.content_unavailable(
+            resolved,
+            "No permitted full-text body could be retrieved.",
+            source=work_result.full_text_source.value,
+            source_url=work_result.full_text_url,
+            license=license_key,
+        )
+    content = xml_document_text(raw)
+    if not content:
+        return ErrorEnvelope.content_unavailable(
+            resolved,
+            "The OA location did not yield readable structured text.",
+            source=work_result.full_text_source.value,
+            source_url=work_result.full_text_url,
+            license=license_key,
+        )
+
+    truncated = len(content) > MAX_FULL_TEXT_CHARS
+    return WorkContent(
+        doi=resolved,
+        content=content[:MAX_FULL_TEXT_CHARS],
+        format=FullTextFormat.TEXT,
+        source_url=work_result.full_text_url,
+        source=work_result.full_text_source,
+        license=license_key,
+        truncated=truncated,
+        original_char_count=len(content),
+        retrieved_at=datetime.datetime.now(datetime.UTC).isoformat(),
+    )
 
 
 def _as_error(source: str, exc: BaseException | None) -> ErrorEnvelope:

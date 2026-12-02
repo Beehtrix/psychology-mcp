@@ -195,7 +195,7 @@ repo ran in-process; this is the wire protocol a deployed gateway actually serve
 |---|---|
 | Server binds and serves | `Uvicorn running`, endpoint at `/mcp` |
 | MCP `initialize` handshake | `serverInfo.name: psychology-mcp`, instructions delivered |
-| `tools/list` | `['search_works', 'get_work']` |
+| `tools/list` | At the 2026-08-16 check: `['search_works', 'get_work']` (current deployments also expose `get_work_content`) |
 | `get_work("10.1111/famp.12229")` | `peer-reviewed-article` / `registered` / `not-retracted` |
 | `search_works(slim=True)` | the `doi`/`title`/`venue_class` triple |
 | `pagination.total_count` | `null` — constitution III holds over the wire |

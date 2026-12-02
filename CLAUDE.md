@@ -17,12 +17,14 @@ Layer 3  Plugin manifest        open-biosciences-plugins/*/.mcp.json → the gat
 Layer 4  Skills                 bio-research/* · psychology-research/* · consumers
 ```
 
-**Status: Tier 0 complete (Crossref + OpenAlex jointly, 147 tests green, 2 gateway tools
-mounted).** `search_works` and `get_work` are live on the gateway, backed by a
-runtime-adaptive rate limiter, the two connectors, and the retraction merger.
+**Status: Tier 0 complete (Crossref + OpenAlex jointly), with PubMed/Europe PMC content
+fallback and 3 gateway tools.** `search_works`, `get_work`, and `get_work_content` are live
+on the gateway, backed by a runtime-adaptive rate limiter, the connector merger, and
+claim-content provenance.
 
-Next: Tier 1 (Europe PMC, then Semantic Scholar) mounts **behind the same two tools**, not
-as new tool pairs. Open work is tracked in Linear — see **Process** below.
+Europe PMC now supplies abstract/OA fallback behind the existing factual/content tools.
+Semantic Scholar remains an additive discovery source and mounts behind the same tool
+surface, not as a new pair.
 
 ## Read these before designing anything
 
@@ -141,17 +143,17 @@ src/psychology_mcp/
 │   ├── envelopes.py         PROTOCOL — Pagination/Error, verbatim from biosciences-mcp
 │   ├── cross_references.py  PROTOCOL — Literature Key Registry, 9 keys
 │   └── work.py              DOMAIN   — Work, VenueClass, ClassificationBasis
-├── clients/base.py          FROZEN   — async httpx + pooling + polite-pool User-Agent
+├── clients/base.py          SHARED   — async transport, bounded streaming, retries
 └── servers/gateway.py       the fastmcp.json entrypoint (`mcp` singleton)
 ```
 
 - **Protocol types must never import a domain type.** `work.py` imports
   `cross_references.py`; the reverse is a violation. This is what keeps the envelope
   reusable across the platform rather than forked per domain.
-- **`clients/base.py` is frozen** so parallel per-connector work never shares a write
-  (ADR-006). A connector subclasses `LiteratureClient` and brings **its own rate
-  discipline** — measured limits differ by two orders of magnitude, so there is
-  deliberately no shared default.
+- **`clients/base.py` is shared transport infrastructure.** Cross-connector behavior
+  belongs here only when it must be consistent, and changes require focused tests.
+  Connector-specific policy still lives in one connector module (ADR-006 single-writer
+  ownership), including the connector's measured rate discipline.
 - **`gateway.py` is a module-level singleton.** `@mcp.on_event` is forbidden (ADR-004).
   `fastmcp.json` points at `servers/gateway.py:mcp`; a new connector is *mounted* there,
   and the gateway's `instructions=` string is agent-facing contract text — the
@@ -214,8 +216,8 @@ inventory, and it lives here because it churns.
   (III) is enforced for the merged path only; a single-connector tool could still expose one.
 - **Uncheckable:** the protocol↛domain import rule, still guarded by docstrings only. Making
   it a lint rule or a test remains the cheapest available win.
-- **Gates that actually run:** `ruff`, `pyright`, 147 tests. `fastmcp inspect` is not yet in
-  CI (AGE-579) — and it caught a start-up failure the whole suite passed through.
+- **Gates that actually run:** `ruff`, `pyright`, the unit/contract test suite, and
+  `fastmcp inspect`.
 
 **Standing:**
 

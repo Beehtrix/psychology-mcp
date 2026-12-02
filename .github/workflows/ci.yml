@@ -71,7 +71,7 @@ jobs:
           report = json.load(open("inspect.json"))
           names = sorted(t["name"] for t in report.get("tools", []))
           print("tools exposed:", names)
-          expected = {"search_works", "get_work"}
+          expected = {"search_works", "get_work", "get_work_content"}
           missing = expected - set(names)
           if missing:
               sys.exit(f"gateway is missing expected tools: {sorted(missing)}")

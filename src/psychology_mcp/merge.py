@@ -29,7 +29,7 @@ because a merger is exactly where a classification defect would ship silently.
 from dataclasses import dataclass, field
 
 from .models.cross_references import CrossReferences
-from .models.work import ClassificationBasis, RetractionStatus, Work
+from .models.work import ClassificationBasis, ContentAvailability, RetractionStatus, Work
 
 
 @dataclass(frozen=True)
@@ -110,6 +110,18 @@ def merge_works(crossref: Work | None, openalex: Work | None) -> MergeResult:
     else:
         retraction = crossref.retraction_status
 
+    abstract = crossref.abstract or openalex.abstract
+    abstract_source = crossref.abstract_source if crossref.abstract else openalex.abstract_source
+    full_text_url = crossref.full_text_url or openalex.full_text_url
+    if crossref.full_text_url:
+        full_text_format = crossref.full_text_format
+        full_text_license = crossref.full_text_license
+        full_text_source = crossref.full_text_source
+    else:
+        full_text_format = openalex.full_text_format
+        full_text_license = openalex.full_text_license
+        full_text_source = openalex.full_text_source
+
     return MergeResult(
         work=Work(
             cross_references=references,
@@ -129,6 +141,16 @@ def merge_works(crossref: Work | None, openalex: Work | None) -> MergeResult:
             retraction_status=retraction,
             # Crossref never returns an open-access status (03-crossref.md §3.3).
             oa_status=openalex.oa_status or crossref.oa_status,
+            abstract=abstract,
+            abstract_source=abstract_source,
+            content_availability=ContentAvailability.from_presence(
+                has_abstract=abstract is not None,
+                has_oa_location=full_text_url is not None,
+            ),
+            full_text_url=full_text_url,
+            full_text_format=full_text_format,
+            full_text_license=full_text_license,
+            full_text_source=full_text_source,
             # Provenance only. Constitution VII: an index is a lookup vehicle, and this
             # field MUST NOT influence venue_class.
             discovery_route="crossref+openalex",
