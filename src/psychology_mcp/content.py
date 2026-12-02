@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 from html.parser import HTMLParser
 from typing import Any
@@ -35,7 +36,10 @@ def normalise_markup(value: Any) -> str | None:
         return None
     parser = _PlainTextParser()
     try:
-        parser.feed(value)
+        candidate = value
+        if re.fullmatch(r"\s*&lt;/?jats:[^>]+&gt;.*", value, flags=re.IGNORECASE | re.DOTALL):
+            candidate = html.unescape(value)
+        parser.feed(candidate)
         parser.close()
     except (TypeError, ValueError):
         return None

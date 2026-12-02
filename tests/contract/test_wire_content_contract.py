@@ -215,7 +215,45 @@ async def test_content_tool_reports_oversized_stream_as_unavailable(monkeypatch)
 
     assert payload["error"]["code"] == "CONTENT_UNAVAILABLE"
     assert payload["error"]["source"] == "openalex"
-    assert "exceeded" in payload["error"]["message"]
+    assert "ValueError" in payload["error"]["message"]
+
+
+async def test_content_tool_never_serializes_openalex_api_key(monkeypatch):
+    doi = _load("crossref-C1.json")["message"]["items"][0]["DOI"]
+    crossref_item = _load("crossref-C1.json")["message"]["items"][0]
+    openalex_record = {
+        "id": "https://openalex.org/W1",
+        "ids": {
+            "openalex": "https://openalex.org/W1",
+            "doi": f"https://doi.org/{doi}",
+        },
+        "doi": f"https://doi.org/{doi}",
+        "type": "article",
+        "is_retracted": False,
+        "primary_location": {"source": {"type": "journal"}},
+        "open_access": {"is_oa": True, "oa_status": "gold"},
+        "best_oa_location": {"is_oa": True, "license": "cc-by"},
+        "content_urls": {"grobid_xml": "https://content.openalex.org/works/W1.grobid-xml"},
+    }
+    _wire({"message": crossref_item}, openalex_record)
+    assert literature._openalex is not None
+    literature._openalex._api_key = "SECRET-KEY-123"
+    literature._openalex._client = httpx.AsyncClient(
+        base_url=literature._openalex.base_url,
+        transport=httpx.MockTransport(
+            lambda request: (
+                httpx.Response(403)
+                if request.url.host == "content.openalex.org"
+                else httpx.Response(200, json=openalex_record)
+            )
+        ),
+    )
+
+    payload = await _call("get_work_content", {"doi": doi, "format": "text"})
+
+    assert payload["error"]["code"] == "CONTENT_UNAVAILABLE"
+    assert "SECRET-KEY-123" not in str(payload)
+    assert "403" in payload["error"]["message"]
 
 
 async def test_content_tool_reports_truncation_without_overflowing():

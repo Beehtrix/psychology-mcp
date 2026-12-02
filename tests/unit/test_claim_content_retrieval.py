@@ -108,6 +108,18 @@ def test_markup_preserves_escaped_angle_bracket_text():
     )
 
 
+def test_markup_unescapes_fully_escaped_jats_markup_only():
+    work = cr.to_work(
+        {
+            "DOI": "10.1/escaped-jats",
+            "type": "journal-article",
+            "abstract": "&lt;jats:p&gt;Escaped JATS abstract.&lt;/jats:p&gt;",
+        }
+    )
+
+    assert _field(work, "abstract") == "Escaped JATS abstract."
+
+
 def test_openalex_inverted_abstract_and_full_text_url_are_returned():
     record = next(
         record

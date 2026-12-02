@@ -32,6 +32,16 @@ def test_pubmed_parser_preserves_labelled_abstract_sections():
     assert abstract == "BACKGROUND: Background text. RESULTS: Results text."
 
 
+def test_pubmed_parser_does_not_reinterpret_plain_xml_text_as_markup():
+    abstract = parse_abstract_xml(
+        """<PubmedArticleSet><Abstract><AbstractText>
+        Children with IQ &lt;median and adults with IQ &gt;110 both improved.
+        </AbstractText></Abstract></PubmedArticleSet>"""
+    )
+
+    assert abstract == "Children with IQ <median and adults with IQ >110 both improved."
+
+
 async def test_pubmed_client_fetches_one_pmid():
     seen = {}
 

@@ -572,7 +572,10 @@ async def get_work_content(doi: str, format: str = "text") -> WorkContent | Erro
             except (httpx.HTTPStatusError, httpx.TransportError, ValueError):
                 fallback = None
         if fallback is None:
-            detail = f"{type(exc).__name__}: {exc}"
+            if isinstance(exc, httpx.HTTPStatusError):
+                detail = f"HTTP {exc.response.status_code}"
+            else:
+                detail = type(exc).__name__
             return ErrorEnvelope.content_unavailable(
                 resolved,
                 f"The OA location could not be retrieved ({detail}).",

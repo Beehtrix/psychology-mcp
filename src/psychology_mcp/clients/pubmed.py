@@ -6,7 +6,6 @@ import re
 from typing import Any
 from xml.etree import ElementTree
 
-from ..content import normalise_markup
 from .base import LiteratureClient
 
 BASE_URL = "https://eutils.ncbi.nlm.nih.gov"
@@ -22,7 +21,7 @@ def parse_abstract_xml(raw: str) -> str | None:
     sections: list[str] = []
     for node in root.findall(".//{*}AbstractText"):
         body = " ".join(part.strip() for part in node.itertext() if part.strip())
-        body = normalise_markup(body)
+        body = re.sub(r"\s+", " ", body).strip()
         if not body:
             continue
         label = (node.attrib.get("Label") or node.attrib.get("NlmCategory") or "").strip()
