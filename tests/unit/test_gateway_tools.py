@@ -114,7 +114,7 @@ class TestSearchIsJointAndMerged:
 
         assert isinstance(result, ErrorEnvelope)
         assert result.error.code is ErrorCode.UPSTREAM_ERROR
-        assert "sentinel@example.org" not in result.model_dump_json()
+        assert "sentinel" not in result.model_dump_json().lower()
 
     async def test_returns_the_union_of_both_connectors(self):
         """MEASURED: for the identical C1 query the two connectors return DISJOINT sets.
@@ -247,15 +247,16 @@ class TestGetWorkMerges:
         assert work.discovery_route == "crossref"
         assert work.retraction_status is RetractionStatus.UNKNOWN
 
-    async def test_missing_from_both_is_entity_not_found(self):
+    @pytest.mark.parametrize("identifier", ["10.9999/nope", "10.1000/abc#1", "10.1000/abc?x"])
+    async def test_missing_from_both_is_entity_not_found(self, identifier):
         _wire(
             lambda request: httpx.Response(404),
             lambda request: httpx.Response(404),
         )
-        result = await literature.get_work.fn("10.9999/nope")
+        result = await literature.get_work.fn(identifier)
         assert isinstance(result, ErrorEnvelope)
         assert result.error.code is ErrorCode.ENTITY_NOT_FOUND
-        assert result.error.invalid_input == "10.9999/nope"
+        assert result.error.invalid_input == identifier
 
 
 class TestErrorEnvelopeMapping:
@@ -321,7 +322,7 @@ class TestErrorEnvelopeMapping:
         serialized = envelope.model_dump_json(exclude_none=True)
         assert envelope.error.code is ErrorCode.UPSTREAM_ERROR
         assert "SENTINEL-KEY" not in serialized
-        assert "sentinel@example.org" not in serialized
+        assert "sentinel" not in serialized.lower()
         assert str(request.url) not in serialized
 
     def test_transport_failure_maps_to_upstream_error(self):
@@ -336,9 +337,21 @@ class TestErrorEnvelopeMapping:
         envelope = from_transport_error("OpenAlex", exc)
         serialized = envelope.model_dump_json(exclude_none=True)
         assert envelope.error.code is ErrorCode.UPSTREAM_ERROR
+        assert "ConnectError" in serialized
         assert "SENTINEL-KEY" not in serialized
-        assert "sentinel@example.org" not in serialized
+        assert "sentinel" not in serialized.lower()
         assert str(request.url) not in serialized
+
+    def test_unexpected_failure_redacts_message_but_names_exception_type(self):
+        envelope = literature._as_error(
+            "Crossref",
+            ValueError("api_key=SENTINEL-KEY mailto=sentinel@example.org"),
+        )
+        serialized = envelope.model_dump_json(exclude_none=True)
+        assert envelope.error.code is ErrorCode.UPSTREAM_ERROR
+        assert "ValueError" in serialized
+        assert "SENTINEL-KEY" not in serialized
+        assert "sentinel" not in serialized.lower()
 
     def test_every_envelope_carries_an_actionable_recovery_hint(self):
         """ADR-001 §8: the hint is what lets an agent self-correct instead of crashing."""

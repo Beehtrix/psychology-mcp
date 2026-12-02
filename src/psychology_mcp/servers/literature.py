@@ -626,4 +626,5 @@ def _as_error(
         return from_http_error(source, exc, identifier=identifier)
     if isinstance(exc, httpx.TransportError):
         return from_transport_error(source, exc)
-    return ErrorEnvelope.upstream_error(source, 500)
+    detail = f"Unexpected {type(exc).__name__}."
+    return ErrorEnvelope.upstream_error(source, 500, detail=detail)

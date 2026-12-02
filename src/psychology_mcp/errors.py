@@ -41,12 +41,14 @@ def from_http_error(
             seconds = int(retry_after.strip())
         return ErrorEnvelope.rate_limited(source, retry_after=seconds)
     if status == 404 and identifier is not None:
-        lowered = identifier.lower()
-        if not any(marker in lowered for marker in ("?", "#", "api_key", "mailto", "://")):
-            return ErrorEnvelope.entity_not_found(identifier)
+        return ErrorEnvelope.entity_not_found(identifier)
     return ErrorEnvelope.upstream_error(source, status)
 
 
 def from_transport_error(source: str, exc: httpx.TransportError) -> ErrorEnvelope:
     """Map a transport failure that survived the retry budget (AGE-576)."""
-    return ErrorEnvelope.upstream_error(source, 503, detail="Transport failure.")
+    return ErrorEnvelope.upstream_error(
+        source,
+        503,
+        detail=f"Transport failure ({type(exc).__name__}).",
+    )
