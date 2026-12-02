@@ -379,14 +379,15 @@ async def get_work(doi: str) -> Work | ErrorEnvelope:
     openalex_work = None if isinstance(openalex_result, BaseException) else openalex_result
 
     if crossref_work is None and openalex_work is None:
-        # Both failed. A 404 from both is a genuine miss; anything else is upstream.
+        # A Crossref 404 is a miss for this strict DOI lookup. Other upstream failures
+        # retain their source/status semantics.
         crossref_exc = crossref_result if isinstance(crossref_result, BaseException) else None
         openalex_exc = openalex_result if isinstance(openalex_result, BaseException) else None
         if (
             isinstance(crossref_exc, httpx.HTTPStatusError)
             and crossref_exc.response.status_code == 404
         ):
-            return ErrorEnvelope.entity_not_found(resolved)
+            return _as_error("Crossref", crossref_exc, identifier=resolved)
         return _as_error("Crossref", crossref_exc or openalex_exc)
 
     merged = merge_works(crossref_work, openalex_work).work
@@ -615,9 +616,15 @@ async def get_work_content(doi: str, format: str = "text") -> WorkContent | Erro
     )
 
 
-def _as_error(source: str, exc: BaseException | None) -> ErrorEnvelope:
+def _as_error(
+    source: str,
+    exc: BaseException | None,
+    *,
+    identifier: str | None = None,
+) -> ErrorEnvelope:
     if isinstance(exc, httpx.HTTPStatusError):
-        return from_http_error(source, exc)
+        return from_http_error(source, exc, identifier=identifier)
     if isinstance(exc, httpx.TransportError):
         return from_transport_error(source, exc)
-    return ErrorEnvelope.upstream_error(source, 500, detail=repr(exc))
+    detail = f"Unexpected {type(exc).__name__}."
+    return ErrorEnvelope.upstream_error(source, 500, detail=detail)
