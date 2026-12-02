@@ -103,6 +103,19 @@ class TestStrictToolGrammar:
 
 
 class TestSearchIsJointAndMerged:
+    async def test_search_404_is_upstream_error_without_contact_details(self, monkeypatch):
+        monkeypatch.setattr(literature, "_CONTACT", "sentinel@example.org")
+        _wire(
+            lambda request: httpx.Response(404),
+            _ok_openalex(),
+        )
+
+        result = await literature.search_works.fn("attachment")
+
+        assert isinstance(result, ErrorEnvelope)
+        assert result.error.code is ErrorCode.UPSTREAM_ERROR
+        assert "sentinel@example.org" not in result.model_dump_json()
+
     async def test_returns_the_union_of_both_connectors(self):
         """MEASURED: for the identical C1 query the two connectors return DISJOINT sets.
 
@@ -242,6 +255,7 @@ class TestGetWorkMerges:
         result = await literature.get_work.fn("10.9999/nope")
         assert isinstance(result, ErrorEnvelope)
         assert result.error.code is ErrorCode.ENTITY_NOT_FOUND
+        assert result.error.invalid_input == "10.9999/nope"
 
 
 class TestErrorEnvelopeMapping:
@@ -271,9 +285,60 @@ class TestErrorEnvelopeMapping:
         )
         assert envelope.error.code is ErrorCode.UPSTREAM_ERROR
 
-    def test_transport_failure_maps_to_upstream_error(self):
-        envelope = from_transport_error("OpenAlex", httpx.ConnectError("boom"))
+    def test_strict_lookup_404_uses_resolved_identifier(self):
+        request = httpx.Request(
+            "GET",
+            "https://api.openalex.org/works/10.9999/nope?api_key=SENTINEL-KEY",
+        )
+        response = httpx.Response(404, request=request)
+        envelope = from_http_error(
+            "OpenAlex",
+            httpx.HTTPStatusError(
+                "upstream URL and api_key=SENTINEL-KEY",
+                request=request,
+                response=response,
+            ),
+            identifier="10.9999/nope",
+        )
+        assert envelope.error.code is ErrorCode.ENTITY_NOT_FOUND
+        assert envelope.error.invalid_input == "10.9999/nope"
+        assert "SENTINEL-KEY" not in envelope.model_dump_json()
+
+    @pytest.mark.parametrize(
+        "url",
+        [
+            "https://api.openalex.org/works?search=attachment&api_key=SENTINEL-KEY",
+            "https://api.crossref.org/works?query=attachment&mailto=sentinel@example.org",
+        ],
+    )
+    def test_search_or_list_404_is_upstream_error_without_request_leaks(self, url):
+        request = httpx.Request("GET", url)
+        response = httpx.Response(404, request=request)
+        envelope = from_http_error(
+            "Search connector",
+            httpx.HTTPStatusError(f"404 for {url}", request=request, response=response),
+        )
+        serialized = envelope.model_dump_json(exclude_none=True)
         assert envelope.error.code is ErrorCode.UPSTREAM_ERROR
+        assert "SENTINEL-KEY" not in serialized
+        assert "sentinel@example.org" not in serialized
+        assert str(request.url) not in serialized
+
+    def test_transport_failure_maps_to_upstream_error(self):
+        request = httpx.Request(
+            "GET",
+            "https://api.openalex.org/works?api_key=SENTINEL-KEY&mailto=sentinel@example.org",
+        )
+        exc = httpx.ConnectError(
+            "connection failed for api_key=SENTINEL-KEY mailto=sentinel@example.org",
+            request=request,
+        )
+        envelope = from_transport_error("OpenAlex", exc)
+        serialized = envelope.model_dump_json(exclude_none=True)
+        assert envelope.error.code is ErrorCode.UPSTREAM_ERROR
+        assert "SENTINEL-KEY" not in serialized
+        assert "sentinel@example.org" not in serialized
+        assert str(request.url) not in serialized
 
     def test_every_envelope_carries_an_actionable_recovery_hint(self):
         """ADR-001 §8: the hint is what lets an agent self-correct instead of crashing."""
