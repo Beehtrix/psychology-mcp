@@ -32,7 +32,7 @@ from ..models.work import (
     VenueClass,
     Work,
 )
-from .base import LiteratureClient
+from .base import LiteratureClient, encode_doi_path_segment
 
 BASE_URL = "https://api.openalex.org"
 CONTENT_ORIGINS = frozenset({"content.openalex.org"})
@@ -332,7 +332,10 @@ class OpenAlexClient(LiteratureClient):
     async def get_work(self, doi: str) -> Work:
         """Phase 2, strict. OpenAlex resolves a DOI directly via the `https://doi.org/` form."""
         return to_work(
-            await self.get_json(f"/works/https://doi.org/{doi}", params=self._params({}))
+            await self.get_json(
+                f"/works/https://doi.org/{encode_doi_path_segment(doi)}",
+                params=self._params({}),
+            )
         )
 
     async def get_works_by_doi(self, dois: list[str]) -> dict[str, Work]:

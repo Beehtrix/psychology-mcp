@@ -29,10 +29,30 @@ import os
 import random
 import re
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
 _CONTACT = os.environ.get("PSYCHOLOGY_MCP_CONTACT_EMAIL", "").strip()
+
+# Characters that belong in a DOI path segment and must stay literal. `/` is structural
+# (prefix/suffix). The SICI set `()<>;:` and the unreserved `-._` appear in real Crossref
+# DOIs and are already accepted upstream without encoding — leave them alone so ordinary
+# and SICI lookups keep producing the paths they do today. `#`, `?`, and `%` are NOT in
+# this set: left unencoded, httpx treats them as fragment / query / already-decoded
+# escapes and the upstream receives a truncated or different DOI (issue #24).
+_DOI_PATH_SAFE = "/()<>;:-._"
+
+
+def encode_doi_path_segment(doi: str) -> str:
+    """Percent-encode a DOI (or typed id) for use as an HTTP path segment.
+
+    Keeps `/` and the SICI punctuation literal; encodes `#`, `?`, `%`, and anything else
+    outside the safe set so the upstream receives exactly the identifier the caller asked
+    for.
+    """
+    return quote(doi, safe=_DOI_PATH_SAFE)
+
 
 USER_AGENT = "psychology-mcp/0.1.0 (+https://github.com/open-biosciences)" + (
     f" mailto:{_CONTACT}" if _CONTACT else ""

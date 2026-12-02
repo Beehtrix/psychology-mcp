@@ -29,7 +29,7 @@ from ..models.work import (
     VenueClass,
     Work,
 )
-from .base import LiteratureClient
+from .base import LiteratureClient, encode_doi_path_segment
 
 BASE_URL = "https://api.crossref.org"
 
@@ -207,5 +207,7 @@ class CrossrefClient(LiteratureClient):
         03-crossref.md §5: `/works/{doi}` returns `message` as a single work object, not a
         list — verified live, and the reason this does not index into `items`.
         """
-        payload = await self.get_json(f"/works/{doi}", params=self._params({}))
+        payload = await self.get_json(
+            f"/works/{encode_doi_path_segment(doi)}", params=self._params({})
+        )
         return to_work(payload.get("message") or {})

@@ -45,7 +45,7 @@ from typing import Any
 
 from ..models.cross_references import CrossReferences
 from ..models.work import ClassificationBasis, RetractionStatus, VenueClass, Work
-from .base import LiteratureClient
+from .base import LiteratureClient, encode_doi_path_segment
 
 BASE_URL = "https://api.semanticscholar.org/graph/v1"
 
@@ -346,4 +346,9 @@ class SemanticScholarClient(LiteratureClient):
                 f"{identifier!r} is not an accepted Semantic Scholar identifier. "
                 f"Use a bare DOI, a 40-hex paperId, or one of {', '.join(ID_PREFIXES)}"
             )
-        return to_work(await self.get_json(f"/paper/{resolved}", params={"fields": FIELDS}))
+        return to_work(
+            await self.get_json(
+                f"/paper/{encode_doi_path_segment(resolved)}",
+                params={"fields": FIELDS},
+            )
+        )
